@@ -45,6 +45,21 @@ jobs:
           python -m pip install lz4 "capstone>=5,<6" fonttools zbic
           command -v xcodegen || brew install xcodegen
           brew install zstd glslang
+      - name: Restore encrypted cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/c.enc
+          key: c1-${{ hashFiles('inputs/shader-pkg/**', 'profile/**/shader_map.tsv', 'patches/**') }}
+          restore-keys: c1-
+      - name: Decrypt cache
+        env:
+          CACHE_KEY: ${{ secrets.CACHE_KEY }}
+        run: |
+          cd "$RUNNER_TEMP"
+          [ -f c.enc ] || exit 0
+          mkdir -p er-work
+          openssl enc -d -aes-256-ctr -pbkdf2 -pass env:CACHE_KEY -in c.enc | zstd -dc | tar xf - -C er-work 2>/dev/null || { rm -rf er-work/shader; echo "cache unusable"; }
+          rm -f c.enc
       - name: Build
         run: |
           python tools/runner_build.py --src nxnative --stage "$GITHUB_WORKSPACE" --work "$RUNNER_TEMP/er-work" --out "$RUNNER_TEMP/out/app.ipa" > "$RUNNER_TEMP/build.log" 2>&1 || { echo "build failed; log is in the private release"; exit 1; }
@@ -60,3 +75,16 @@ jobs:
           gh release create "$tag" -R "$REPO" --title "$tag" --notes "" >/dev/null
           for f in logs.tar.gz out/app.ipa; do [ -f "$f" ] && gh release upload "$tag" "$f" -R "$REPO" >/dev/null; done
           echo delivered
+      - name: Encrypt cache
+        env:
+          CACHE_KEY: ${{ secrets.CACHE_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          rm -rf er-work/shader/pkg
+          tar cf - -C er-work shader 2>/dev/null | zstd -q -T0 | openssl enc -aes-256-ctr -pbkdf2 -pass env:CACHE_KEY -out c.enc
+      - name: Save encrypted cache
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/c.enc
+          key: c1-${{ hashFiles('inputs/shader-pkg/**', 'profile/**/shader_map.tsv', 'patches/**') }}-${{ github.run_id }}
