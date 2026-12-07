@@ -61,19 +61,28 @@ jobs:
           openssl enc -d -aes-256-ctr -pbkdf2 -pass env:CACHE_KEY -in c.enc | zstd -dc | tar xf - -C er-work 2>/dev/null || { rm -rf er-work/shader; echo "cache unusable"; }
           rm -f c.enc
       - name: Build
+        timeout-minutes: 90
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_TOKEN }}
+          REPO: ${{ github.repository_owner }}/MaidenliOS-build
+          PYTHONUNBUFFERED: 1
         run: |
-          python tools/runner_build.py --src nxnative --stage "$GITHUB_WORKSPACE" --work "$RUNNER_TEMP/er-work" --out "$RUNNER_TEMP/out/app.ipa" > "$RUNNER_TEMP/build.log" 2>&1 || { echo "build failed; log is in the private release"; exit 1; }
+          tag="build-${{ github.run_id }}"
+          gh release create "$tag" -R "$REPO" --title "$tag" --notes "" >/dev/null
+          pack() { (cd "$RUNNER_TEMP" && files="source.log build.log"; [ -d er-work/logs ] && files="$files er-work/logs"; tar czf logs.tar.gz $files; gh release upload "$tag" logs.tar.gz -R "$REPO" --clobber) >/dev/null 2>&1 || echo "log upload failed"; }
+          ( while sleep 300; do pack; done ) & hb=$!
+          rc=0
+          python tools/runner_build.py --src nxnative --stage "$GITHUB_WORKSPACE" --work "$RUNNER_TEMP/er-work" --out "$RUNNER_TEMP/out/app.ipa" > "$RUNNER_TEMP/build.log" 2>&1 || rc=1
+          kill $hb || true
+          pack
+          [ $rc = 0 ] || { echo "build failed; log is in the private release"; exit 1; }
       - name: Deliver to the private repo
-        if: always()
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_TOKEN }}
           REPO: ${{ github.repository_owner }}/MaidenliOS-build
         run: |
-          cd "$RUNNER_TEMP"
-          tar czf logs.tar.gz --ignore-failed-read source.log build.log er-work/logs >/dev/null 2>&1 || true
-          tag="build-${{ github.run_id }}"
-          gh release create "$tag" -R "$REPO" --title "$tag" --notes "" >/dev/null
-          for f in logs.tar.gz out/app.ipa; do [ -f "$f" ] && gh release upload "$tag" "$f" -R "$REPO" >/dev/null; done
+          [ -f "$RUNNER_TEMP/out/app.ipa" ] || exit 0
+          gh release upload "build-${{ github.run_id }}" "$RUNNER_TEMP/out/app.ipa" -R "$REPO" >/dev/null
           echo delivered
       - name: Encrypt cache
         env:
