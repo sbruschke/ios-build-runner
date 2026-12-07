@@ -61,7 +61,7 @@ jobs:
           openssl enc -d -aes-256-ctr -pbkdf2 -pass env:CACHE_KEY -in c.enc | zstd -dc | tar xf - -C er-work 2>/dev/null || { rm -rf er-work/shader; echo "cache unusable"; }
           rm -f c.enc
       - name: Build
-        timeout-minutes: 90
+        timeout-minutes: 240
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_TOKEN }}
           REPO: ${{ github.repository_owner }}/MaidenliOS-build
@@ -85,6 +85,7 @@ jobs:
           gh release upload "build-${{ github.run_id }}" "$RUNNER_TEMP/out/app.ipa" -R "$REPO" >/dev/null
           echo delivered
       - name: Encrypt cache
+        if: always()
         env:
           CACHE_KEY: ${{ secrets.CACHE_KEY }}
         run: |
@@ -93,6 +94,7 @@ jobs:
           rm -rf er-work/shader/pkg
           tar cf - -C er-work shader 2>/dev/null | zstd -q -T0 | openssl enc -aes-256-ctr -pbkdf2 -pass env:CACHE_KEY -out c.enc
       - name: Save encrypted cache
+        if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/c.enc
